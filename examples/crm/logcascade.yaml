@@ -1,0 +1,47 @@
+# The original prototype, rebuilt as a logcascade config.
+#
+#   pip install 'logcascade[embedding]'
+#   logcascade classify sample_logs.csv -c logcascade.yaml --details
+#
+# LegacyCRM logs go straight to the LLM (there is too little labelled data for
+# them); everything else tries the rules, then the embedding model.
+version: 1
+
+stages:
+  rules:
+    type: regex
+    rules:
+      - { pattern: 'User User\d+ logged (in|out)\.', label: User Action }
+      - { pattern: 'Account with ID .* created by .*', label: User Action }
+      - { pattern: 'Backup (started|ended) at .*', label: System Notification }
+      - { pattern: 'Backup completed successfully\.', label: System Notification }
+      - { pattern: 'System updated to version .*', label: System Notification }
+      - { pattern: 'File .* uploaded successfully by user .*', label: System Notification }
+      - { pattern: 'Disk cleanup completed successfully\.', label: System Notification }
+      - { pattern: 'System reboot initiated by user .*', label: System Notification }
+
+  # Logistic regression trained on all-MiniLM-L6-v2 embeddings of
+  # training/dataset/synthetic_logs.csv (see training/log_classification.ipynb).
+  # Labels: Critical Error, Error, HTTP Status, Resource Usage, Security Alert.
+  embedding:
+    type: embedding
+    classifier: log_classifier.joblib
+    model: all-MiniLM-L6-v2
+    threshold: 0.5
+
+  # The prototype used Groq. Swap in `provider: ollama` and a local model to
+  # keep logs on your machine.
+  llm:
+    type: llm
+    provider: groq
+    model: llama-3.3-70b-versatile
+    temperature: 0
+    labels:
+      Workflow Error: a business process or workflow step failed
+      Deprecation Warning: a feature or module is retired or will be removed
+
+pipeline: [rules, embedding]
+
+routes:
+  - source: LegacyCRM
+    pipeline: [llm]
